@@ -1,0 +1,455 @@
+---
+title: "Effects of Mastic Essential Oil on Immune-Related Gene Expression in Zebrafish"
+author: "Hunter Mason"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float: true
+    code_folding: hide
+    self_contained: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  message = FALSE,
+  warning = FALSE,
+  fig.width = 9,
+  fig.height = 5
+)
+
+library(tidyverse)
+library(limma)
+```
+
+```{r data-preparation, include=FALSE}
+
+# Import gene expression data
+gse_data <- read.delim(
+  gzfile("GSE74098_series_matrix.txt.gz"),
+  comment.char = "!",
+  check.names = FALSE
+)
+
+# Import platform annotations
+platform_lines <- readLines(
+  gzfile("GPL16933_family.soft.gz")
+)
+
+platform_data <- read.delim(
+  text = platform_lines[484:75696],
+  sep = "\t",
+  header = TRUE,
+  quote = "",
+  check.names = FALSE
+)
+
+# Combine expression data with gene annotations
+combined_data <- merge(
+  gse_data,
+  platform_data,
+  by.x = "ID_REF",
+  by.y = "ID"
+)
+
+# Extract gene symbols
+combined_data$gene_symbol <- str_extract(
+  combined_data$gene_assignment,
+  "(?<= // ).*?(?= // )"
+)
+
+combined_data$gene_symbol[
+  combined_data$gene_symbol == "---"
+] <- NA
+
+# Define treatment groups
+sample_info <- data.frame(
+  sample = colnames(gse_data)[-1],
+  treatment = factor(
+    c("Control", "Control", "Control",
+      "Mastic", "Mastic", "Mastic"),
+    levels = c("Control", "Mastic")
+  )
+)
+
+# Prepare expression matrix
+expression_matrix <- as.matrix(gse_data[, -1])
+storage.mode(expression_matrix) <- "numeric"
+rownames(expression_matrix) <- gse_data$ID_REF
+
+```
+
+```{r statistical-analysis, include=FALSE}
+
+# Create the statistical design matrix
+design <- model.matrix(~ treatment, data = sample_info)
+
+# Run differential expression analysis
+fit <- lmFit(expression_matrix, design)
+fit <- eBayes(fit)
+
+# Extract statistical results
+de_results <- topTable(
+  fit,
+  coef = "treatmentMastic",
+  number = Inf,
+  adjust.method = "BH"
+)
+
+# Connect statistical results with gene annotations
+de_annotated <- de_results %>%
+  rownames_to_column("ID_REF") %>%
+  mutate(ID_REF = as.numeric(ID_REF)) %>%
+  left_join(
+    combined_data %>%
+      select(ID_REF, gene_symbol, GO_biological_process),
+    by = "ID_REF"
+  )
+
+# Categorize statistically significant features
+de_annotated <- de_annotated %>%
+  mutate(
+    Regulation = case_when(
+      adj.P.Val < 0.05 & logFC > 0 ~ "Upregulated",
+      adj.P.Val < 0.05 & logFC < 0 ~ "Downregulated",
+      TRUE ~ "Not Significant"
+    )
+  )
+
+```
+
+```{r immune-analysis, include=FALSE}
+
+# Identify immune-related features
+immune_features <- de_annotated %>%
+  filter(
+    !is.na(GO_biological_process),
+    str_detect(
+      GO_biological_process,
+      regex(
+        "immune|inflamm|defen[cs]e|interferon|cytokine|leukocyte|macrophage|neutrophil",
+        ignore_case = TRUE
+      )
+    )
+  )
+
+# Identify corresponding rows in expression matrix
+immune_index <- which(
+  rownames(expression_matrix) %in%
+    as.character(immune_features$ID_REF)
+)
+
+# Perform immune-related gene set analysis
+immune_camera <- camera(
+  expression_matrix,
+  index = list(Immune_related = immune_index),
+  design = design,
+  contrast = 2
+)
+
+# Prepare data for visualization
+immune_plot_data <- de_annotated %>%
+  mutate(
+    Group = if_else(
+      as.character(ID_REF) %in%
+        as.character(immune_features$ID_REF),
+      "Immune-related",
+      "Other features"
+    )
+  )
+
+```
+
+# Introduction
+I'm currently doing research with Dr. Tauzin. We are wroking to study the affects that essential oils have on immune cell signalling. I found this article and data set of researchers used Mastic Essential oil and they were interested in understanding how its chemical components influence biological processes, including immune function.
+
+In this study, the zebrafish were fed a diet supplemented with 2% mastic essential oil from 5 to 42 days post-fertilization. Researchers then examined changes in gene expression using microarray technology and identified responses that included some immune-related pathways and many others.
+
+This project reanalyzes the publicly available gene expression dataset from that study (GEO accession **GSE74098**), focusing specifically on immune function and inflammatory responses.
+
+### Research Question
+
+**How does mastic essential oil supplementation influence the expression of genes associated with immune function and inflammatory responses in zebrafish?**
+
+### Hypotheses
+
+- **Null hypothesis (H₀):** Mastic essential oil supplementation is not associated with significant changes in the expression of immune-related genes compared with the control group.
+- **Alternative hypothesis (H₁):** Mastic essential oil supplementation is associated with significant changes in the expression of immune-related genes compared with the control group.
+
+# Methods
+
+### Data Set and Experimental Design
+Gene expression was measured using the Affymetrix Zebrafish Gene 1.0 ST microarray platform. The dataset contained 18,420 microarray features across six samples, consisting of three biological replicates per treatment group (Mastic and Control). The microarray feature identifiers were matched with annotations to identify gene symbols and associated biological processes. Some gene symbols were unavailable.
+
+The immune-related features were identified by searching Gene Ontology biological process annotations for terms associated with immunity, inflammation, defense, interferon signaling, cytokines, and immune cells. This exploratory screening identified 116 features representing 109 unique annotated gene symbols.
+
+### Statistical Analysis
+
+Differential expression between the Mastic and Control groups was analyzed using the **limma** package in R. Linear models were fitted to individual microarray features, and I had to learn how to evaluate the data using the Benjamini-Hochberg false discovery rate (FDR) correction becuase there were so many microarray features.
+
+I then looked at the coordinated changes in immune related expression 
+using the **camera** competitive gene set test. This analysis compared differential expression patterns in the 116 immune-related features with those in the remaining 18,304 non-immune related features.
+
+I used the **ggplot2** RStudio package to help visualize the results and to create several plot of my analyses.
+
+# Results
+## Largest Gene Expression Differences
+
+The first step I took was to see the top 10 most negatively and 10 most positively, gene expression differences from all 18,420 microarray features.
+
+```{r largest-expression-differences, fig.width=9, fig.height=7}
+
+# Calculate average expression for each microarray feature
+gene_expression <- combined_data %>%
+  filter(!is.na(gene_symbol)) %>%
+  mutate(
+    Control = rowMeans(
+      across(all_of(
+        sample_info$sample[sample_info$treatment == "Control"]
+      ))
+    ),
+    Mastic = rowMeans(
+      across(all_of(
+        sample_info$sample[sample_info$treatment == "Mastic"]
+      ))
+    )
+  ) %>%
+
+  # Average multiple features associated with the same gene
+  group_by(gene_symbol) %>%
+  summarize(
+    Control = mean(Control),
+    Mastic = mean(Mastic),
+    .groups = "drop"
+  ) %>%
+
+  # Calculate mean expression difference
+  mutate(
+    expression_difference = Mastic - Control
+  )
+
+
+# Select 10 largest increases and 10 largest decreases
+top_genes <- bind_rows(
+  gene_expression %>%
+    slice_max(
+      order_by = expression_difference,
+      n = 10,
+      with_ties = FALSE
+    ),
+  gene_expression %>%
+    slice_min(
+      order_by = expression_difference,
+      n = 10,
+      with_ties = FALSE
+    )
+)
+
+
+# Create graph
+ggplot(
+  top_genes,
+  aes(
+    x = reorder(gene_symbol, expression_difference),
+    y = expression_difference,
+    fill = expression_difference > 0
+  )
+) +
+  geom_col() +
+  coord_flip() +
+  geom_hline(
+    yintercept = 0,
+    color = "black"
+  ) +
+  scale_fill_manual(
+    values = c(
+      "TRUE" = "darkgreen",
+      "FALSE" = "purple"
+    ),
+    guide = "none"
+  ) +
+  labs(
+    title = "Largest Gene Expression Differences in Zebrafish",
+    subtitle = "10 Largest Increases and 10 Largest Decreases",
+    x = "Gene",
+    y = "Mean Expression Difference (Mastic - Control)"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+## Overall Differential Gene Expression
+
+A differential expression analysis was performed on 18,420 microarray features using the limma package. P-values were adjusted using the Benjamini-Hochberg method to account for multiple statistical comparisons.
+
+After correction, only one feature reached statistical significance (adjusted p-value < 0.05), and it showed decreased expression in the Mastic treatment group.The following table presents the 10 features with the smallest unadjusted p-values, along with their log2 fold changes and Benjamini-Hochberg-adjusted p-values.
+
+
+```{r differential-expression-table, results='asis'}
+
+# Select the top 10 differential expression results
+de_annotated %>%
+  slice_head(n = 10) %>%
+  transmute(
+    `Probe ID` = ID_REF,
+    `Gene Symbol` = replace_na(gene_symbol, "Unannotated"),
+    `Log2 Fold Change` = round(logFC, 3),
+    `Original P-value` = formatC(P.Value, format = "e", digits = 2),
+    `BH-Adjusted P-value` = sprintf("%.6f", adj.P.Val)
+  ) %>%
+  knitr::kable(
+    caption = "Top 10 Differential Expression Results"
+  )
+
+```
+
+## Immune-Related Gene Expression Patterns
+
+To investigate the immune-specific responses, I used a competitive gene set analysis using a function called 'camera()' with the limma package. When looked at as a whole, the 116 microarray features associated with immune and inflammatory biological processes were identified to be statistically significant and having a downward expression pattern (p = 0.00472).
+
+While individually the immune-related genes did not have a statistically significant p-value, I did want to seethe 10 immune-related microarray features with the smallest unadjusted p-values. These were selected for visualization in this bar chart.
+
+```{r top-immune-genes, fig.width=9, fig.height=5}
+
+# Select the top 10 immune-related features
+top_immune <- immune_features %>%
+  arrange(P.Value) %>%
+  slice_head(n = 10) %>%
+  mutate(
+    Gene = paste0(gene_symbol, " (", ID_REF, ")")
+  )
+
+# Create horizontal bar graph
+ggplot(top_immune, aes(
+  x = reorder(Gene, logFC),
+  y = logFC,
+  fill = logFC < 0
+)) +
+  geom_col() +
+  coord_flip() +
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed"
+  ) +
+  scale_fill_manual(
+    values = c(
+      "TRUE" = "steelblue",
+      "FALSE" = "orange"
+    ),
+    guide = "none"
+  ) +
+  labs(
+    title = "Expression Changes in Immune-Related Genes",
+    subtitle = "Top 10 features ranked by unadjusted p-value",
+    x = NULL,
+    y = "Log2 Fold Change"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "none")
+
+```
+
+## Expression Patterns of Individual Immune-Related Genes
+
+For another visualization on the expression of the immune pathways I made a scatter plot of several known immune pathways to show how even though this data didn't have alow enough p-value, there are hints towards decrease expression in these pathways when treated with mastic oil.
+
+The pathways selected are, *b2m*, *fas*, *cd74a*, and *stat1b*.
+
+These genes participate in biological processes including antigen presentation, immune regulation, and cytokine signaling.
+
+```{r individual-immune-expression, fig.width=10, fig.height=6}
+
+# Select immune-related genes
+selected_genes <- c("b2m", "fas", "cd74a", "stat1b")
+
+# Prepare expression measurements
+selected_immune_long <- combined_data %>%
+  filter(gene_symbol %in% selected_genes) %>%
+  select(ID_REF, gene_symbol, all_of(sample_info$sample)) %>%
+  pivot_longer(
+    cols = all_of(sample_info$sample),
+    names_to = "sample",
+    values_to = "expression"
+  ) %>%
+  left_join(sample_info, by = "sample") %>%
+  mutate(
+    Feature = paste0(gene_symbol, " (", ID_REF, ")")
+  )
+
+# Graph individual sample measurements and group means
+ggplot(
+  selected_immune_long,
+  aes(x = treatment, y = expression, color = treatment)
+) +
+  geom_point(
+    aes(shape = "Individual sample"),
+    position = position_jitter(width = 0.08),
+    size = 2.5
+  ) +
+  stat_summary(
+    aes(shape = "Group mean"),
+    fun = mean,
+    geom = "point",
+    size = 4,
+    color = "black"
+  ) +
+  facet_wrap(~Feature, scales = "free_y") +
+  scale_color_manual(
+    name = "Treatment",
+    values = c(
+      "Control" = "steelblue",
+      "Mastic" = "forestgreen"
+    )
+  ) +
+  scale_shape_manual(
+    name = "Symbol",
+    values = c(
+      "Individual sample" = 16,
+      "Group mean" = 18
+    )
+  ) +
+  guides(
+    shape = guide_legend(
+      override.aes = list(color = "black")
+    )
+  ) +
+  labs(
+    title = "Expression of Selected Immune-Related Genes",
+    subtitle = "Control vs. Mastic Essential Oil Supplementation",
+    x = "Treatment",
+    y = "Normalized Gene Expression"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    legend.box = "horizontal"
+  )
+
+```
+
+# Discussion
+
+This study investigated how mastic essential oil supplementation influences immune-related gene expression in zebrafish using publicly available microarray data. Although only one of the 18,420 microarray features was individually significant after multiple-testing correction, the immune-related gene set of 116 features showed a statistically significant downward expression pattern relative to the other non immune related gene features analyzed in this experiment (camera, p = 0.00472).
+
+Approximately 57.8% of immune-related features showed decreased expression in the Mastic group, compared with 47.4% of other features. Several genes involved in immune function, including *b2m*, *fas*, *cd74a*, and *stat1b*, also showed lower expression in the treatment group. However, these individual features did not reach statistical significance after false discovery rate correction.
+
+# Conclusion
+
+These findings suggest that mastic essential oil supplementation may influence immune-related transcriptional activity. However, decreased expression of immune-associated genes does not necessarily indicate reduced inflammation or improved immune health. Additional experiments measuring inflammatory markers or immune responses would be needed to determine the biological consequences of these expression changes.
+
+# References
+
+National Center for Biotechnology Information. (2019). *Gene expression profiling of zebrafish (Danio rerio) in response to nutritional supplementation with mastic essential oil from Pistacia lentiscus var. chia* (GSE74098) [Data set]. Gene Expression Omnibus. https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE74098
+
+Serifi, I., Tzima, E., Bardouki, H., Lampri, E., & Papamarcaki, T. (2019). Effects of the essential oil from *Pistacia lentiscus* var. *chia* on the lateral line system and the gene expression profile of zebrafish (*Danio rerio*). *Molecules, 24*(21), 3919. https://doi.org/10.3390/molecules24213919
+
+
+
+
+
+
+
+
+
+
+

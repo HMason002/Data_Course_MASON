@@ -8,11 +8,6 @@
 # 1. Load packages
 # ==========================================
 
-# Install tidyverse if it is not already installed
-if (!requireNamespace("tidyverse", quietly = TRUE)) {
-  install.packages("tidyverse")
-}
-
 library(tidyverse)
 
 
@@ -43,32 +38,7 @@ dim(gse_data)
 head(gse_data)
 
 
-# 3. Create sample information
-# ==========================================
-
-sample_info <- data.frame(
-  sample = c(
-    "GSM1909854",
-    "GSM1909855",
-    "GSM1909856",
-    "GSM1909857",
-    "GSM1909858",
-    "GSM1909859"
-  ),
-  treatment = c(
-    "Control",
-    "Control",
-    "Control",
-    "Mastic",
-    "Mastic",
-    "Mastic"
-  )
-)
-
-sample_info
-
-
-# 4. Download and import platform annotations
+# 3. Download and import platform annotations
 # ==========================================
 
 url_gpl <- "https://ftp.ncbi.nlm.nih.gov/geo/platforms/GPL16nnn/GPL16933/soft/GPL16933_family.soft.gz"
@@ -101,7 +71,7 @@ dim(platform_data)
 head(platform_data)
 
 
-# 5. Combine expression data and annotations
+# 4. Combine expression data and annotations
 # ==========================================
 
 # Check that the gene IDs match
@@ -118,7 +88,7 @@ combined_data <- merge(
 dim(combined_data)
 
 
-# 6. Extract gene symbols
+# 5. Extract gene symbols
 # ==========================================
 
 combined_data$gene_symbol <- sapply(
@@ -139,7 +109,7 @@ clean_data <- combined_data[
 dim(clean_data)
 
 
-# 7. Reshape data into long format
+# 6. Reshape data into long format
 # ==========================================
 
 long_data <- clean_data %>%
@@ -152,7 +122,7 @@ long_data <- clean_data %>%
 dim(long_data)
 
 
-# 8. Connect samples to treatment groups
+# 7. Connect samples to treatment groups
 # ==========================================
 
 long_data <- merge(
@@ -165,7 +135,7 @@ long_data <- merge(
 table(long_data$treatment, long_data$sample)
 
 
-# 9. Average repeated gene entries
+# 8. Average repeated gene entries
 # ==========================================
 
 gene_expression <- long_data %>%
@@ -178,7 +148,7 @@ gene_expression <- long_data %>%
 dim(gene_expression)
 
 
-# 10. Calculate average expression by treatment
+# 9. Calculate average expression by treatment
 # ==========================================
 
 group_expression <- gene_expression %>%
@@ -191,7 +161,7 @@ group_expression <- gene_expression %>%
 head(group_expression)
 
 
-# 11. Reshape into wide format
+# 10. Reshape into wide format
 # ==========================================
 
 wide_expression <- group_expression %>%
