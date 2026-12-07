@@ -662,37 +662,3 @@ ggplot(top_genes,
   theme_minimal(base_size = 12)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
